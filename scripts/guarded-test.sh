@@ -152,13 +152,30 @@ fi
 # Exit 4 means units failed; only those that were not already failed before
 # count against this test.
 new_failed=$(comm -13 <(printf '%s\n' "$failed_before") <(failed_units) | xargs)
+
+# A new NVIDIA driver cannot run before a reboot: activation does not reload
+# the kernel module, and the new userland refuses the old one ("Failed to
+# query NVIDIA devices"). Its units then fail on every activation of the new
+# system, whatever else it does, and the 04:00 upgrade rolled the weekly bump
+# back on 2026-11-30 and 2026-12-01 for that alone. When the loaded module
+# and the new system's driver differ, those units wait for the reboot and do
+# not count; everything else still does.
+nv_loaded=$(cat /sys/module/nvidia/version 2>/dev/null || true)
+nv_new=$(readlink -f "$new/sw/bin/nvidia-smi" 2>/dev/null | sed -n 's|^/nix/store/[^-]*-nvidia-x11-\([0-9][0-9.]*\)-.*|\1|p')
+if [ -n "$nv_loaded" ] && [ -n "$nv_new" ] && [ "$nv_loaded" != "$nv_new" ]; then
+  nv_waiting=$(tr ' ' '\n' <<<"$new_failed" | grep -E '(^|-)nvidia-' | xargs)
+  new_failed=$(tr ' ' '\n' <<<"$new_failed" | grep -vE '(^|-)nvidia-' | xargs)
+  echo "note: NVIDIA driver $nv_new needs a reboot (loaded: $nv_loaded); not counted: ${nv_waiting:-none}"
+fi
+
 if [ "$rc" -ne 0 ] && { [ "$rc" -ne 4 ] || [ -n "$new_failed" ]; }; then
   echo "ACTIVATION FAILED (exit $rc; newly failed: ${new_failed:-none}) -> rolling back to $prev" >&2
   sudo "$prev/bin/switch-to-configuration" test >/dev/null 2>&1
   exit 4
 fi
 # Exit 4 with no newly failed unit and no failed reload (both checked above):
-# units that were already failed before activation.
-if [ "$rc" -eq 4 ]; then
+# units that were already failed before activation, or NVIDIA units that
+# wait for the reboot (noted above).
+if [ "$rc" -eq 4 ] && [ -z "${nv_waiting:-}" ]; then
   echo "note: exit 4 with no newly failed unit and no failed reload: units already failed before activation ($(printf '%s\n' "$failed_before" | xargs))"
 fi

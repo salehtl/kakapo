@@ -42,6 +42,10 @@ grep -qiE '^ *(immich|postgresql)' <<<"$(sed -n '/^WATCHED/,/^MAJOR/p' <<<"$vers
 }
 grep -qE '^(kernel|initrd): differs' <<<"$versions" &&
   flags+=("The kernel or initrd changes: a reboot is needed to run it.")
+# Not a hold: guarded-test.sh lets the NVIDIA units wait for the reboot, and
+# the 04:00 upgrade alerts that one is needed. Until then the GPU is unusable.
+grep -qiE 'nvidia-x11' <<<"$versions" &&
+  flags+=("The NVIDIA driver changes: the GPU does not work from the 04:00 upgrade until a reboot.")
 
 if [ ${#holds[@]} -eq 0 ]; then : >"$hold_file"; else printf '%s\n' "${holds[@]}" >"$hold_file"; fi
 

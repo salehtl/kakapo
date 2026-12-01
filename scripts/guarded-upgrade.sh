@@ -69,3 +69,25 @@ if ! nix-env -p "$profile" --set "$out" || ! "$out/bin/switch-to-configuration" 
   exit 8
 fi
 echo "upgraded: $out runs and is the boot default"
+
+# The kernel, the initrd and the NVIDIA driver change only at a reboot, and
+# a new driver leaves the GPU unusable until then (guarded-test.sh). Never
+# reboot here (the house's DNS): tell Saleh, at each upgrade until he does.
+need=()
+for f in kernel initrd; do
+  [ "$(readlink -f "/run/booted-system/$f")" = "$(readlink -f "$out/$f")" ] || need+=("the $f changes")
+done
+nv_loaded=$(cat /sys/module/nvidia/version 2>/dev/null || true)
+nv_new=$(readlink -f "$out/sw/bin/nvidia-smi" 2>/dev/null | sed -n 's|^/nix/store/[^-]*-nvidia-x11-\([0-9][0-9.]*\)-.*|\1|p')
+if [ -n "$nv_loaded" ] && [ -n "$nv_new" ] && [ "$nv_loaded" != "$nv_new" ]; then
+  need+=("the NVIDIA driver changes ($nv_loaded -> $nv_new): the GPU does not work until the reboot")
+fi
+if [ ${#need[@]} -gt 0 ]; then
+  echo "REBOOT NEEDED: $(printf '%s; ' "${need[@]}")"
+  alert=$out/sw/bin/kakapo-alert
+  if [ -x "$alert" ]; then
+    printf '%s\n' "The 04:00 upgrade installed $out and made it the boot default." \
+      "A reboot is needed:" "${need[@]/#/- }" "Reboot kakapo at a time that suits the house (DNS is down for 1-2 minutes)." |
+      "$alert" warn upgrade "reboot needed" || echo "could not send the reboot alert" >&2
+  fi
+fi
